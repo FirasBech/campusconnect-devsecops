@@ -25,3 +25,8 @@ Thumbs.db
 
 gitleaks_report.json
 *_report.json
+docker-compose.waf8081.yml
+waf_logs.txt
+sbom_*.json
+zap_*.log
+zap-waf-reports/
