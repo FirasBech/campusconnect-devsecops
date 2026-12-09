@@ -53,10 +53,21 @@ Job CI bloquant : `trivy_iac`.
 
 ## DAST — OWASP ZAP (section 10)
 
-À compléter avec les rapports `zap_report.html` (direct, port 5002) et
-`zap-waf-report.html` (derrière WAF, port 8080/8081 local). Corrélation WAF :
-les sondes SQLi/XSS déclenchent les règles CRS 942100 et 941100–941390
-(score d'anomalie 8 et 23 ≥ seuil 5) — voir `docs/operate.md`.
+Scans baseline exécutés (ZAP 2.17.1) : direct sur `http://host.docker.internal:5002`
+(`zap-reports/zap_report.html`) et derrière le WAF sur
+`http://host.docker.internal:8081` (`zap-waf-reports/zap-waf-report.html`, port hôte
+8081 car 8080 est occupé par un autre conteneur local).
+Résultat identique des deux côtés : **0 FAIL, 11 types d'alertes WARN, 57 PASS** —
+le WAF en mode `DetectionOnly` ne modifie pas les réponses, il journalise.
+Alertes : en-têtes de sécurité manquants (CSP, anti-clickjacking,
+X-Content-Type-Options, Permissions-Policy, COEP), `Absence of Anti-CSRF Tokens`,
+`Sub Resource Integrity Attribute Missing`, `Cross-Domain JavaScript Source File
+Inclusion`, `User Controllable HTML Element Attribute (Potential XSS)`,
+`Non-Storable Content`, `Modern Web Application` — CWE-200 / CWE-693 / OWASP
+A05 Security Misconfiguration. Corrélation WAF : les sondes SQLi/XSS déclenchent
+les règles CRS 942100 et 941100–941390 (score d'anomalie 8 et 23 ≥ seuil 5) —
+voir `docs/operate.md`. ZAP signale, le WAF agit : en mode `Blocking`, les mêmes
+sondes seraient rejetées avant d'atteindre l'application.
 
 ## Limites des outils
 
