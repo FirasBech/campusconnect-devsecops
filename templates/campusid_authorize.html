@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>CampusID - Autorisation</title>
+  <style>
+    body { font-family: sans-serif; max-width: 480px; margin: 3rem auto; }
+    .card { border: 1px solid #ccc; border-radius: 8px; padding: 1.5rem; }
+    .warn { background: #fff4ce; border: 1px solid #e8d568; padding: 0.5rem; font-size: 0.85rem; margin-bottom: 1rem; }
+    select, button { font-size: 1rem; padding: 0.4rem; margin-top: 0.5rem; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>CampusID</h2>
+    <p>L'application <strong>{{ client_id }}</strong> demande l'acces a votre identite CampusID.</p>
+    <div class="warn">
+      Demo pedagogique : pas de mot de passe, choisissez simplement le compte a utiliser.
+    </div>
+    <form method="post">
+      <input type="hidden" name="client_id" value="{{ client_id }}">
+      <input type="hidden" name="redirect_uri" value="{{ redirect_uri }}">
+      <input type="hidden" name="state" value="{{ state }}">
+      <label>Se connecter en tant que :
+        <select name="campusid_username">
+          {% for a in accounts %}
+            <option value="{{ a['username'] }}">{{ a['display_name'] }}</option>
+          {% endfor %}
+        </select>
+      </label><br>
+      <button type="submit">Autoriser</button>
+    </form>
+    <p style="font-size:0.8rem;color:#666">redirect_uri demande : {{ redirect_uri }}</p>
+  </div>
+</body>
+</html>

@@ -1,0 +1,18 @@
+services:
+  app:
+    build:
+      context: .
+    container_name: campusconnect-app
+    expose:
+      - "5002"
+    environment:
+      FLASK_SECRET: ${FLASK_SECRET}
+    read_only: true
+    user: "1000:1000"
+    restart: unless-stopped
+    networks:
+      - app-net
+
+networks:
+  app-net:
+    driver: bridge

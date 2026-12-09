@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>campusconnect</title>
+  <style>
+    body { font-family: sans-serif; max-width: 760px; margin: 2rem auto; color: #222; }
+    nav a { margin-right: 1rem; cursor: pointer; color: #2E5E8E; }
+    input, textarea, button { font-size: 1rem; padding: 0.35rem; margin: 0.2rem 0; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 1rem; margin: 0.6rem 0; }
+    .error { color: #b00020; }
+    pre { background: #f2f2f2; padding: 0.6rem; overflow-x: auto; }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.7/babel.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    // --- API helper -----------------------------------------------------
+    // VULNERABILITE (stockage client) : le token est garde en localStorage,
+    // accessible par n'importe quel script s'executant sur cette origine
+    // (donc par tout XSS, comme vu au TP1). Un cookie HttpOnly serait plus
+    // sur, mais ce choix est volontaire pour illustrer le risque.
+    function getToken() { return localStorage.getItem("token"); }
+    function setToken(t) { localStorage.setItem("token", t); }
+    function clearToken() { localStorage.removeItem("token"); }
+
+    async function api(path, options = {}) {
+      const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+      const token = getToken();
+      if (token) headers["Authorization"] = "Bearer " + token;
+      const res = await fetch(path, { ...options, headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Erreur serveur");
+      return data;
+    }
+
+    function parseJwt(token) {
+      try {
+        const payload = token.split(".")[1];
+        return JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/")));
+      } catch (e) { return null; }
+    }
+
+    // --- Pages ------------------------------------------------------------
+
+    function LoginPage({ onLogin }) {
+      const [username, setUsername] = useState("");
+      const [password, setPassword] = useState("");
+      const [error, setError] = useState("");
+      const submit = async (e) => {
+        e.preventDefault();
+        try {
+          const data = await api("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password }) });
+          setToken(data.token);
+          onLogin();
+        } catch (err) { setError(err.message); }
+      };
+      return (
+        <div className="card">
+          <h2>Connexion</h2>
+          {error && <p className="error">{error}</p>}
+          <form onSubmit={submit}>
+            <div><input placeholder="Identifiant" value={username} onChange={e => setUsername(e.target.value)} /></div>
+            <div><input type="password" placeholder="Mot de passe" value={password} onChange={e => setPassword(e.target.value)} /></div>
+            <button type="submit">Se connecter</button>
+          </form>
+          <p><a href="/campusid/authorize?client_id=campusconnect&redirect_uri=http://127.0.0.1:5002/api/oauth/callback&state=abc123">
+            Se connecter avec CampusID
+          </a></p>
+          <p style={{fontSize: "0.85rem", color: "#666"}}>Comptes de demo : admin/Admin#2024, alice/alice123, bob/bob123</p>
+        </div>
+      );
+    }
+
+    function RegisterPage() {
+      const [form, setForm] = useState({ username: "", password: "", email: "" });
+      const [msg, setMsg] = useState("");
+      const submit = async (e) => {
+        e.preventDefault();
+        try {
+          await api("/api/auth/register", { method: "POST", body: JSON.stringify(form) });
+          setMsg("Compte cree, vous pouvez vous connecter.");
+        } catch (err) { setMsg(err.message); }
+      };
+      return (
+        <div className="card">
+          <h2>Inscription</h2>
+          {msg && <p>{msg}</p>}
+          <form onSubmit={submit}>
+            <div><input placeholder="Identifiant" onChange={e => setForm({ ...form, username: e.target.value })} /></div>
+            <div><input type="password" placeholder="Mot de passe" onChange={e => setForm({ ...form, password: e.target.value })} /></div>
+            <div><input placeholder="Email" onChange={e => setForm({ ...form, email: e.target.value })} /></div>
+            <button type="submit">Creer le compte</button>
+          </form>
+        </div>
+      );
+    }
+
+    function ProfilePage({ myId }) {
+      const [lookupId, setLookupId] = useState(myId || "");
+      const [profile, setProfile] = useState(null);
+      const [error, setError] = useState("");
+      const [editRole, setEditRole] = useState("");
+      const [editBio, setEditBio] = useState("");
+
+      const load = async (id) => {
+        setError("");
+        try { setProfile(await api("/api/profile/" + id)); }
+        catch (err) { setError(err.message); setProfile(null); }
+      };
+
+      useEffect(() => { if (myId) load(myId); }, [myId]);
+
+      const save = async () => {
+        try {
+          const body = {};
+          if (editBio) body.bio = editBio;
+          if (editRole) body.role = editRole; // champ expose volontairement (mass assignment)
+          const updated = await api("/api/profile/" + lookupId, { method: "PUT", body: JSON.stringify(body) });
+          setProfile({ ...profile, ...updated });
+        } catch (err) { setError(err.message); }
+      };
+
+      return (
+        <div className="card">
+          <h2>Profil</h2>
+          <div>
+            <input placeholder="ID a consulter" value={lookupId} onChange={e => setLookupId(e.target.value)} />
+            <button onClick={() => load(lookupId)}>Charger</button>
+          </div>
+          {error && <p className="error">{error}</p>}
+          {profile && <pre>{JSON.stringify(profile, null, 2)}</pre>}
+          <h3>Modifier (ID {lookupId || "?"})</h3>
+          <div><input placeholder="Nouvelle bio" onChange={e => setEditBio(e.target.value)} /></div>
+          <div><input placeholder="Nouveau role (champ expose volontairement)" onChange={e => setEditRole(e.target.value)} /></div>
+          <button onClick={save}>Enregistrer</button>
+        </div>
+      );
+    }
+
+    function EventsPage() {
+      const [events, setEvents] = useState([]);
+      const [msg, setMsg] = useState("");
+      useEffect(() => { api("/api/events").then(setEvents).catch(() => {}); }, []);
+      const register = async (id, paid) => {
+        try {
+          const data = await api(`/api/events/${id}/register`, { method: "POST", body: JSON.stringify({ paid, notes: "" }) });
+          setMsg(`Inscription #${id} : paid=${data.paid}`);
+        } catch (err) { setMsg(err.message); }
+      };
+      return (
+        <div className="card">
+          <h2>Evenements</h2>
+          {msg && <p>{msg}</p>}
+          {events.map(ev => (
+            <div key={ev.id} className="card">
+              <strong>{ev.title}</strong> — {ev.event_date}
+              <p>{ev.description}</p>
+              <button onClick={() => register(ev.id, false)}>S'inscrire (gratuit)</button>{" "}
+              <button onClick={() => register(ev.id, true)}>S'inscrire en indiquant "paid: true"</button>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    function RegistrationLookup() {
+      const [id, setId] = useState("");
+      const [reg, setReg] = useState(null);
+      const [error, setError] = useState("");
+      const load = async () => {
+        setError("");
+        try { setReg(await api("/api/registrations/" + id)); }
+        catch (err) { setError(err.message); setReg(null); }
+      };
+      return (
+        <div className="card">
+          <h2>Consulter une inscription par ID</h2>
+          <input placeholder="ID d'inscription" value={id} onChange={e => setId(e.target.value)} />
+          <button onClick={load}>Charger</button>
+          {error && <p className="error">{error}</p>}
+          {reg && <pre>{JSON.stringify(reg, null, 2)}</pre>}
+        </div>
+      );
+    }
+
+    function AdminPage() {
+      const [users, setUsers] = useState(null);
+      const [error, setError] = useState("");
+      const load = async () => {
+        setError("");
+        try { setUsers(await api("/api/admin/users")); }
+        catch (err) { setError(err.message); setUsers(null); }
+      };
+      return (
+        <div className="card">
+          <h2>Administration</h2>
+          <button onClick={load}>Charger la liste des utilisateurs</button>
+          {error && <p className="error">{error}</p>}
+          {users && <pre>{JSON.stringify(users, null, 2)}</pre>}
+        </div>
+      );
+    }
+
+    function App() {
+      const [page, setPage] = useState("login");
+      const [myId, setMyId] = useState(null);
+      const [myRole, setMyRole] = useState(null);
+
+      useEffect(() => {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get("token")) {
+          setToken(params.get("token"));
+          window.history.replaceState({}, "", "/");
+        }
+        const token = getToken();
+        if (token) {
+          const p = parseJwt(token);
+          if (p) { setMyId(p.sub); setMyRole(p.role); setPage("profile"); }
+        }
+      }, []);
+
+      const onLogin = () => {
+        const token = getToken();
+        const p = parseJwt(token);
+        if (p) { setMyId(p.sub); setMyRole(p.role); }
+        setPage("profile");
+      };
+      const logout = () => { clearToken(); setMyId(null); setMyRole(null); setPage("login"); };
+
+      return (
+        <div>
+          <h1>campusconnect</h1>
+          <nav>
+            {myId ? (
+              <>
+                <a onClick={() => setPage("profile")}>Mon profil (#{myId})</a>
+                <a onClick={() => setPage("events")}>Evenements</a>
+                <a onClick={() => setPage("registrations")}>Inscriptions</a>
+                <a onClick={() => setPage("admin")}>Admin</a>
+                <a onClick={logout}>Deconnexion</a>
+              </>
+            ) : (
+              <>
+                <a onClick={() => setPage("login")}>Connexion</a>
+                <a onClick={() => setPage("register")}>Inscription</a>
+              </>
+            )}
+          </nav>
+          {page === "login" && <LoginPage onLogin={onLogin} />}
+          {page === "register" && <RegisterPage />}
+          {page === "profile" && <ProfilePage myId={myId} />}
+          {page === "events" && <EventsPage />}
+          {page === "registrations" && <RegistrationLookup />}
+          {page === "admin" && <AdminPage />}
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>

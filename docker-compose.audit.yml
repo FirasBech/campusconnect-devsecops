@@ -1,0 +1,10 @@
+services:
+  app:
+    build:
+      context: .
+    container_name: campusconnect-app
+    ports:
+      - "5002:5002"
+    environment:
+      FLASK_SECRET: "campus2026-compose-plaintext"
+    restart: unless-stopped

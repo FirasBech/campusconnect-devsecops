@@ -1,0 +1,253 @@
+rules:
+  # ---------------------------------------------------------------------
+  # Bloc C -- JWT : confiance dans l'algorithme annonce par le token
+  # ---------------------------------------------------------------------
+  - id: jwt-alg-from-header-trusted
+    languages: [python]
+    severity: ERROR
+    message: >
+      Le code lit l'algorithme ('alg') annonce dans l'en-tete du JWT via
+      get_unverified_header() puis l'utilise pour decider s'il faut verifier
+      la signature. Un attaquant peut forger un token avec "alg": "none" et
+      contourner completement l'authentification. Corrigez en imposant une
+      liste fixe d'algorithmes acceptes (ex. algorithms=["HS256"]) sans
+      jamais lire l'algorithme depuis le token lui-meme.
+    metadata:
+      bloc: C
+      cwe: "CWE-347: Improper Verification of Cryptographic Signature"
+      owasp: "API2:2023 Broken Authentication"
+      references:
+        - https://auth0.com/blog/critical-vulnerabilities-in-json-web-token-libraries/
+    patterns:
+      - pattern-either:
+          - pattern: |
+              $HEADER = jwt.get_unverified_header($TOKEN)
+              ...
+              if $HEADER.get("alg") == "none":
+                  ...
+          - pattern: |
+              $HEADER = jwt.get_unverified_header($TOKEN)
+              ...
+              if $HEADER["alg"] == "none":
+                  ...
+          - pattern: 'jwt.decode(..., options={"verify_signature": False})'
+
+  - id: jwt-weak-hardcoded-secret
+    languages: [python]
+    severity: ERROR
+    message: >
+      Secret JWT HS256 code en dur et court/devinable (brute-forcable avec
+      des outils comme hashcat -m 16500). Un secret trouve permet de forger
+      n'importe quel token, y compris avec un role 'admin'. Utilisez un
+      secret long et aleatoire, charge depuis une variable d'environnement
+      ou un gestionnaire de secrets, jamais commite dans le code.
+    metadata:
+      bloc: C
+      cwe: "CWE-798: Use of Hard-coded Credentials"
+      owasp: "API2:2023 Broken Authentication"
+    patterns:
+      - pattern-either:
+          - pattern: $SECRET = "..."
+          - pattern: $SECRET = '...'
+      - metavariable-regex:
+          metavariable: $SECRET
+          regex: (?i).*(secret|secret_key|jwt_key)$
+      - pattern-not: $SECRET = ""
+
+  # ---------------------------------------------------------------------
+  # Bloc D -- OAuth / OpenID : redirect_uri et state non valides
+  # ---------------------------------------------------------------------
+  - id: oauth-redirect-uri-no-allowlist
+    languages: [python]
+    severity: ERROR
+    message: >
+      Le parametre 'redirect_uri' fourni par le client est utilise tel quel
+      pour rediriger (ou pour construire une URL de redirection) sans etre
+      compare a une liste blanche d'URI enregistrees pour ce client_id. Un
+      attaquant peut fournir sa propre URL et recevoir le code
+      d'autorisation (ou le token) destine a la victime. Validez
+      redirect_uri contre une liste blanche cote serveur avant de rediriger.
+    metadata:
+      bloc: D
+      cwe: "CWE-601: URL Redirection to Untrusted Site (Open Redirect)"
+      owasp: "API8:2023 Security Misconfiguration"
+    patterns:
+      - pattern-either:
+          - pattern: |
+              $REDIRECT_URI = request.values.get("redirect_uri", ...)
+              ...
+              return redirect(f"...{$REDIRECT_URI}...")
+          - pattern: |
+              $REDIRECT_URI = request.args.get("redirect_uri", ...)
+              ...
+              return redirect(f"...{$REDIRECT_URI}...")
+          - pattern: |
+              $REDIRECT_URI = request.values.get("redirect_uri")
+              ...
+              return redirect(f"...{$REDIRECT_URI}...")
+
+  - id: oauth-callback-state-not-checked
+    languages: [python]
+    severity: WARNING
+    message: >
+      Cette route semble traiter un retour OAuth/OIDC ('code', parfois
+      'state') sans jamais comparer 'state' a une valeur generee et stockee
+      avant le depart vers le fournisseur d'identite. Sans cette
+      verification, le flux est vulnerable a une fixation de session / CSRF
+      de connexion : un attaquant peut forcer une victime a lier son compte
+      a celui de l'attaquant. Verifiez systematiquement request.args['state']
+      (ou equivalent) par rapport a une valeur stockee cote serveur
+      (session, cache) avant d'echanger le code.
+    metadata:
+      bloc: D
+      cwe: "CWE-352: Cross-Site Request Forgery"
+      owasp: "API2:2023 Broken Authentication"
+      note: >
+        Regle a fort taux de faux positifs/negatifs : Semgrep ne peut pas
+        prouver l'absence d'une verification ailleurs dans le code. A
+        utiliser comme alerte a verifier manuellement, pas comme preuve
+        automatique de la faille (cf. discussion taint tracking du rapport).
+    patterns:
+      - pattern-inside: |
+          @app.route(...)
+          def $VIEW(...):
+              ...
+      - pattern: $CODE = request.args.get("code")
+      - pattern-not-inside: |
+          @app.route(...)
+          def $VIEW(...):
+              ...
+              if ... == ...state...:
+                  ...
+                  ...
+
+  # ---------------------------------------------------------------------
+  # Bloc E -- Securite API : mass assignment et exposition excessive
+  # ---------------------------------------------------------------------
+  - id: mass-assignment-sensitive-field-whitelisted
+    languages: [python]
+    severity: ERROR
+    message: >
+      Un champ sensible ('role', 'is_admin', 'isAdmin', 'admin', 'paid') est
+      inclus dans la liste des champs autorises a etre mis a jour depuis une
+      requete utilisateur (mass assignment). Un attaquant peut s'octroyer
+      des privileges (ex. "role": "admin") ou un avantage (ex. "paid": true)
+      simplement en ajoutant ce champ au corps JSON de sa requete. Retirez
+      ces champs de la liste blanche et gerez-les via une logique metier
+      dediee (verification des droits, paiement reel).
+    metadata:
+      bloc: E
+      cwe: "CWE-915: Improperly Controlled Modification of Dynamically-Determined Object Attributes"
+      owasp: "API3:2023 Broken Object Property Level Authorization"
+    patterns:
+      - pattern-either:
+          - pattern: $ALLOWED = { "...", ... }
+          - pattern: $ALLOWED = [ "...", ... ]
+      - metavariable-regex:
+          metavariable: $ALLOWED
+          regex: (?i).*(allow|whitelist|passthrough|fields)$
+      - pattern-either:
+          - pattern-regex: '(?i)"role"'
+          - pattern-regex: '(?i)"(is_admin|isadmin|admin|paid)"'
+
+  # ---------------------------------------------------------------------
+  # Bloc F -- SSRF : URL fournie par le client suivie sans validation
+  # ---------------------------------------------------------------------
+  - id: ssrf-unvalidated-url-fetch
+    languages: [python]
+    severity: ERROR
+    message: >
+      Une URL provenant d'une requete utilisateur (JSON, formulaire,
+      parametre de requete) est transmise directement a une fonction qui
+      effectue une requete HTTP sortante (requests.get/post, urlopen...),
+      sans validation prealable du schema, de l'hote ou de l'adresse IP
+      resolue. Un attaquant peut forcer le serveur a contacter des
+      services internes normalement inaccessibles depuis l'exterieur
+      (SSRF). Validez l'URL contre une liste blanche d'hotes autorises et
+      bloquez les plages d'adresses privees/locales avant toute requete.
+    metadata:
+      bloc: F
+      cwe: "CWE-918: Server-Side Request Forgery (SSRF)"
+      owasp: "API7:2023 Server Side Request Forgery"
+    patterns:
+      - pattern-either:
+          - pattern: |
+              $URL = $DATA.get("url", ...)
+              ...
+              $RESP = $CLIENT.get($URL, ...)
+          - pattern: |
+              $URL = $DATA.get("url")
+              ...
+              $RESP = $CLIENT.get($URL, ...)
+          - pattern: |
+              $URL = $DATA["url"]
+              ...
+              $RESP = $CLIENT.get($URL, ...)
+
+  # ---------------------------------------------------------------------
+  # Bloc H -- Deserialisation non securisee
+  # ---------------------------------------------------------------------
+  - id: insecure-deserialization-pickle
+    languages: [python]
+    severity: ERROR
+    message: >
+      pickle.loads() (ou pickle.load()) est appele sur une donnee issue
+      d'une requete utilisateur (apres un decodage base64 ou non). Le
+      format pickle execute du code arbitraire a la deserialisation via
+      la methode __reduce__ : accepter un pickle venant du client
+      equivaut a accepter d'executer n'importe quel code qu'il choisit.
+      N'utilisez jamais pickle pour deserialiser une entree non fiable ;
+      preferez un format de donnees neutre (JSON) et validez son contenu.
+    metadata:
+      bloc: H
+      cwe: "CWE-502: Deserialization of Untrusted Data"
+      owasp: "API8:2023 Security Misconfiguration"
+    patterns:
+      - pattern-either:
+          - pattern: pickle.loads(base64.b64decode(...))
+          - pattern: pickle.loads($DATA.get(...))
+          - pattern: pickle.load(...)
+
+  # ---------------------------------------------------------------------
+  # Bloc I -- Server-Side Template Injection (SSTI)
+  # ---------------------------------------------------------------------
+  - id: ssti-user-controlled-template-string
+    languages: [python]
+    severity: ERROR
+    message: >
+      render_template_string() est appele avec une chaine PROVENANT
+      directement d'une requete utilisateur comme GABARIT lui-meme (et non
+      comme simple variable passee a un gabarit fixe). Un attaquant peut
+      alors injecter une expression Jinja2 arbitraire (ex. {{7*7}}, puis
+      des gadgets d'introspection menant a une execution de code cote
+      serveur). Ne rendez jamais comme template une chaine fournie par le
+      client : passez-la uniquement en tant que variable d'un gabarit fixe
+      et code en dur par l'application.
+    metadata:
+      bloc: I
+      cwe: "CWE-1336: Improper Neutralization of Special Elements Used in a Template Engine (SSTI)"
+      owasp: "API8:2023 Security Misconfiguration"
+    patterns:
+      - pattern-either:
+          - pattern: render_template_string($DATA.get("template", ...), ...)
+          - pattern: render_template_string($DATA.get("template"), ...)
+          - pattern: render_template_string($DATA["template"], ...)
+
+  - id: sensitive-field-in-json-response
+    languages: [python]
+    severity: ERROR
+    message: >
+      La reponse JSON renvoyee au client inclut un champ sensible
+      (password_hash ou equivalent) qui n'a aucune raison d'etre expose a
+      l'exterieur de l'API. C'est une exposition excessive de donnees
+      (Excessive Data Exposure). Retirez ce champ de la reponse et ne
+      renvoyez que les attributs reellement necessaires au client.
+    metadata:
+      bloc: E
+      cwe: "CWE-200: Exposure of Sensitive Information to an Unauthorized Actor"
+      owasp: "API3:2023 Broken Object Property Level Authorization"
+    patterns:
+      - pattern: 'jsonify({..., $KEY: $VALUE, ...})'
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: (?i)^"?(password|password_hash|secret|token_secret)"?$

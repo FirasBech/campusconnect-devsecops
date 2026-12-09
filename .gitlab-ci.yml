@@ -1,0 +1,112 @@
+stages:
+  - validate
+  - security
+  - quality
+  - package_test
+  - deploy_test
+
+variables:
+  IMAGE_NAME: "campusconnect"
+  IMAGE_TAG: "$CI_COMMIT_SHORT_SHA"
+  APP_PORT: "5002"
+  DOCKER_TLS_CERTDIR: "/certs"
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH'
+
+semgrep_sast:
+  stage: security
+  image: returntocorp/semgrep:latest
+  script:
+    - semgrep --config semgrep-rules.yaml --error .
+  allow_failure: false
+
+trivy_fs_sca_secrets:
+  stage: security
+  image:
+    name: aquasec/trivy:latest
+    entrypoint: [""]
+  script:
+    - trivy fs --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 .
+  allow_failure: false
+
+sonarqube:
+  stage: quality
+  image:
+    name: sonarsource/sonar-scanner-cli:latest
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - sonar-scanner
+        -Dsonar.projectKey=campusconnect
+        -Dsonar.projectName=campusconnect
+        -Dsonar.sources=.
+        -Dsonar.sourceEncoding=UTF-8
+        -Dsonar.host.url="$SONAR_HOST_URL"
+        -Dsonar.token="$SONAR_TOKEN"
+        -Dsonar.qualitygate.wait=true
+  rules:
+    - if: '$SONAR_HOST_URL && $SONAR_TOKEN'
+    - when: never
+  allow_failure: false
+
+trivy_iac:
+  stage: security
+  image:
+    name: aquasec/trivy:latest
+    entrypoint: [""]
+  script:
+    - trivy config --severity HIGH,CRITICAL --exit-code 1 .
+  allow_failure: false
+
+build_scan_and_dast:
+  stage: package_test
+  image: docker:27
+  services:
+    - name: docker:27-dind
+      alias: docker
+      command: ["--tls=false"]
+  variables:
+    DOCKER_HOST: "tcp://docker:2375"
+    DOCKER_TLS_CERTDIR: ""
+  script:
+    - docker info
+    - docker build -t "$IMAGE_NAME:$IMAGE_TAG" .
+    - docker run --rm -v /var/run/docker.sock:/var/run/docker.sock
+        aquasec/trivy:latest image --severity HIGH,CRITICAL --exit-code 1
+        "$IMAGE_NAME:$IMAGE_TAG"
+    - docker network create ci-net
+    - docker run -d --name campusconnect --network ci-net
+        -p "$APP_PORT:$APP_PORT" "$IMAGE_NAME:$IMAGE_TAG"
+    - sleep 15
+    - docker ps
+    - mkdir -p zap-reports
+    - docker run --rm --network ci-net
+        -v "$CI_PROJECT_DIR/zap-reports:/zap/wrk/:rw" zaproxy/zap-stable
+        zap-baseline.py -t "http://campusconnect:$APP_PORT" -r zap_report.html
+  after_script:
+    - docker rm -f campusconnect 2>/dev/null || true
+    - docker network rm ci-net 2>/dev/null || true
+  artifacts:
+    when: always
+    paths:
+      - zap-reports/
+    expire_in: 7 days
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+
+deploy_test:
+  stage: deploy_test
+  image: alpine:3.20
+  script:
+    - echo "Etape de deploiement de test a adapter a l'environnement fourni."
+    - echo "Aucun deploiement public n'est effectue par ce TP."
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+      when: on_success
+    - when: never

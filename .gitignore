@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+.pytest_cache/
+
+# Base de donnees locale (regeneree par init_db.py / au build Docker)
+campusconnect.db
+
+# Rapports generes
+semgrep_sast_report.json
+trivy_*.json
+zap_*.html
+*.log
+
+# IDE / systeme
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+gitleaks_report.json
+*_report.json

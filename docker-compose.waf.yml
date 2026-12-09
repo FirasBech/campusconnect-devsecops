@@ -1,0 +1,28 @@
+services:
+  app:
+    build:
+      context: .
+    container_name: campusconnect-app
+    expose:
+      - "5002"
+    networks:
+      - app-net
+    restart: unless-stopped
+
+  waf:
+    image: owasp/modsecurity-crs:nginx
+    container_name: campusconnect-waf
+    depends_on:
+      - app
+    environment:
+      BACKEND: "http://app:5002"
+      MODSEC_RULE_ENGINE: "DetectionOnly"
+    ports:
+      - "8080:8080"
+    networks:
+      - app-net
+    restart: unless-stopped
+
+networks:
+  app-net:
+    driver: bridge
